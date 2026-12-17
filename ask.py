@@ -53,9 +53,14 @@ import json
 from pathlib import Path
 
 
+REPL_HELP = """/clear            forget this conversation (and the saved session, if any)
+/model [name]     show or switch model
+/doctor           show detected tree-sitter parsers, language servers, helpers
+/help             this text
+/exit             quit (Ctrl-D works too)
+Ctrl-C            interrupt the current answer; Tab completes /commands and paths"""
+
 # ----------------------------------------------------------------------------- doctor + REPL
-
-
 
 def doctor() -> str:
     L = []
@@ -76,15 +81,6 @@ def doctor() -> str:
     L.append("tools: " + ", ".join(f"{t}={'yes' if shutil.which(t) else 'no'}" for t in ("rg", "ctags")))
     L.append(f"ollama: {OLLAMA_URL}  model: {MODEL}  num_ctx: {NUM_CTX}")
     return "\n".join(L)
-
-
-REPL_HELP = """/clear            forget this conversation (and the saved session, if any)
-/model [name]     show or switch model
-/doctor           show detected tree-sitter parsers, language servers, helpers
-/help             this text
-/exit             quit (Ctrl-D works too)
-Ctrl-C            interrupt the current answer; Tab completes /commands and paths"""
-
 
 def setup_readline():
     import readline
@@ -108,7 +104,6 @@ def setup_readline():
     readline.set_completer(complete)
     readline.set_completer_delims(" \t\n")
     readline.parse_and_bind("tab: complete")
-
 
 def repl(chat: Chat, first: tuple[str, str, str] | None = None):
     setup_readline()
@@ -162,7 +157,6 @@ def repl(chat: Chat, first: tuple[str, str, str] | None = None):
         except Exception as e:
             out.stop()
             print(f"\n\033[1;31m[error]\033[0m {e}\n")
-
 
 # ----------------------------------------------------------------------------- main
 

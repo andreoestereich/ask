@@ -7,18 +7,9 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Literal, Callable, List, Tuple
 
-
 from tools.registry import call_tool, FUNCS                                                        
 from agent.session import load_session, trim, save_session, _sess_path, Out, md, Tail
-from model.config import NUM_CTX, SYSTEM, OLLAMA_URL, MAX_WIDTH, MAX_STEPS
-
-from rich.console import Console
-from rich.live import Live
-from rich.markdown import Markdown
-from rich.segment import Segment
-from rich.text import Text
-from rich.constrain import Constrain
-
+from model.config import NUM_CTX, SYSTEM, OLLAMA_URL, MAX_WIDTH, MAX_STEPS, KEEP_ALIVE
 
 import logging
 
@@ -45,7 +36,6 @@ PARAM_PATTERN = re.compile(
 )
 
 # ----------------------------------------------------------------------------- Ollama + agent loop
-
 
 @dataclass(frozen=True)
 class ToolCall:
@@ -77,7 +67,7 @@ class Chat:
 
 
 def invoke(messages, tools, model, on_token=None) -> Tuple[str, list]:
-    payload = {"model": model, "messages": messages, "stream": True, "keep_alive": "10m",
+    payload = {"model": model, "messages": messages, "stream": True, "keep_alive": KEEP_ALIVE,
                "options": {"temperature": 0.1, "num_ctx": NUM_CTX}}
     if tools:
         payload["tools"] = tools
@@ -101,8 +91,8 @@ def invoke(messages, tools, model, on_token=None) -> Tuple[str, list]:
     content = "".join(content)
     if tools and not calls:
         calls = fallback_calls(content)
-        # if calls:
-        #     content = ""
+        if calls:
+            content = ""
 
     return content, calls
 
@@ -128,7 +118,7 @@ def fallback_calls(content: str) -> list:
                     p.group("key").strip(): p.group("value").strip()
                     for p in PARAM_PATTERN.finditer(body)
                     }
-            calls.append({"name": func_name, "arguments": params})
+            calls.append({"function": {"name": func_name, "arguments": params}})
     return calls
 
 
