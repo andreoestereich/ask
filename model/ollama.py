@@ -5,7 +5,7 @@ import sys
 import time
 import urllib.request
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, Callable, List, Tuple
 
 
 from tools.registry import call_tool, FUNCS                                                        
@@ -20,15 +20,27 @@ from rich.text import Text
 from rich.constrain import Constrain
 
 
-# 1. Match the outer <function=NAME> ... </tool_call> block
-CALL_PATTERN = re.compile(
-    r"<function=(?P<name>[^>]+)>\s*(?P<body>.*?)\s*</tool_call>",
-    re.DOTALL,
+import logging
+
+# Configure once at startup
+logging.basicConfig(
+    filename="app.log",
+    filemode="a",          # "a" to append (default), "w" to overwrite on each run
+    encoding="utf-8",
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    datefmt="%H:%M:%S",
 )
+
+logger = logging.getLogger(__name__)
+
+
+# 1. Match the outer <function=NAME> ... </tool_call> block
+CALL_PATTERN = re.compile(r"<function=(?P<name>[^>]+)>\s*(?P<body>.*?)\s*</tool_call>", re.DOTALL)
 
 # 2. Match each <parameter=KEY> VALUE up to the next <parameter= or end of body
 PARAM_PATTERN = re.compile(
-    r"<parameter=(?P<key>[^>]+)>\s*(?P<value>.*?)(?=\s*<parameter=|\s*$)",
+    r"<parameter=(?P<key>[^>]+)>\s*(?P<value>.*?)\s*(?:</parameter>|(?=<parameter=|</function>|</tool_call>|$))",
     re.DOTALL,
 )
 
@@ -64,7 +76,7 @@ class Chat:
             _sess_path(self.session).unlink(missing_ok=True)
 
 
-def invoke(messages, tools, model, on_token=None):
+def invoke(messages, tools, model, on_token=None) -> Tuple[str, list]:
     payload = {"model": model, "messages": messages, "stream": True, "keep_alive": "10m",
                "options": {"temperature": 0.1, "num_ctx": NUM_CTX}}
     if tools:
@@ -89,8 +101,8 @@ def invoke(messages, tools, model, on_token=None):
     content = "".join(content)
     if tools and not calls:
         calls = fallback_calls(content)
-        if calls:
-            content = ""
+        # if calls:
+        #     content = ""
 
     return content, calls
 
@@ -116,7 +128,7 @@ def fallback_calls(content: str) -> list:
                     p.group("key").strip(): p.group("value").strip()
                     for p in PARAM_PATTERN.finditer(body)
                     }
-            calls.append({"name": func_name, "args": params})
+            calls.append({"name": func_name, "arguments": params})
     return calls
 
 
