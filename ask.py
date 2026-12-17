@@ -12,18 +12,24 @@ Language servers are whatever you already have for nvim; override in ~/.config/a
 """
 from __future__ import annotations
 
+from model.ollama import Chat
 from tools.safety import clip
 from tools.lsp import ts_dirs, TS_LANG, ts_language, LSP_SERVERS, lsp_argv, LSP_EXT
 from tools.registry import TOOLS
 import os
-from ollama import (
-     NUM_CTX,
-     OLLAMA_URL,
-     MODEL,
-     RICH,
-     Out,
-     Chat
- )
+
+from model.config import (
+        OLLAMA_URL,
+        MODEL,
+        SESS_DIR,
+        HIST_BUDGET_TOK,
+        STDIN_INLINE_MAX,
+        CACHE,
+        NUM_CTX,
+        STATE,
+        )
+
+from agent.session import Out, _sess_path, ingest_stdin
 
 import atexit
 import glob
@@ -47,66 +53,9 @@ import json
 from pathlib import Path
 
 
-STDIN_INLINE_MAX = 6000    # bigger piped input is saved to a file, not inlined
-HIST_BUDGET_TOK = NUM_CTX // 3   # share of the window that session memory may use
-
-STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "ask"
-CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "ask"
-SESS_DIR = STATE / "sessions"
-
-
-
-# ----------------------------------------------------------------------------- sessions / chat state
-
-def _sess_path(name: str) -> Path:
-    if not re.fullmatch(r"[\w.-]+", name):
-        sys.exit("session name: letters, digits, _ . - only")
-    return SESS_DIR / f"{name}.json"
-
-
-def load_session(name: str) -> list:
-    p = _sess_path(name)
-    return json.loads(p.read_text())["messages"] if p.exists() else []
-
-
-def save_session(name: str, msgs: list):
-    SESS_DIR.mkdir(parents=True, exist_ok=True)
-    _sess_path(name).write_text(json.dumps({"updated": time.time(), "messages": msgs}, ensure_ascii=False, indent=1))
-
-
-def est_tokens(msgs: list) -> int:
-    return sum(len(m["content"]) // 3 + 4 for m in msgs)
-
-
-def trim(msgs: list, budget: int = HIST_BUDGET_TOK) -> list:
-    """Drop oldest exchanges until the memory fits its share of the context window."""
-    while len(msgs) > 2 and est_tokens(msgs) > budget:
-        msgs.pop(0)
-        while msgs and msgs[0]["role"] != "user":
-            msgs.pop(0)
-    return msgs
-
-
-def ingest_stdin(data: str) -> tuple[str, str]:
-    """Return (block for this turn, short stub to remember). Big input goes to a file, not the prompt."""
-    if len(data) <= STDIN_INLINE_MAX:
-        return f"\n\n```\n{data.rstrip()}\n```", f"\n\n```\n{clip(data.rstrip(), 1500)}\n```"
-    CACHE.mkdir(parents=True, exist_ok=True)
-    for old in CACHE.glob("stdin-*.txt"):          # housekeeping: 7 days
-        if time.time() - old.stat().st_mtime > 7 * 86400:
-            old.unlink(missing_ok=True)
-    p = CACHE / f"stdin-{int(time.time())}.txt"
-    p.write_text(data)
-    lines = data.splitlines()
-    cut = lambda ls: "\n".join(l[:300] for l in ls)
-    stub = f"\n\n[piped input: {len(lines)} lines saved at {p}]"
-    block = (f"\n\n[Piped input is too large to inline: {len(lines)} lines, saved at {p}.\nFirst 30 lines:\n```\n"
-             f"{cut(lines[:30])}\n```\nLast 30 lines:\n```\n{cut(lines[-30:])}\n```\n"
-             f"Use grep_code / read_lines on that path for the rest.]")
-    return block, stub
-
-
 # ----------------------------------------------------------------------------- doctor + REPL
+
+
 
 def doctor() -> str:
     L = []
@@ -124,7 +73,6 @@ def doctor() -> str:
     for key in LSP_SERVERS:
         _, argv, cands = lsp_argv(next(e for e, k in LSP_EXT.items() if k == key))
         L.append(f"  {key:7} {' '.join(argv) if argv else '-  (tried: ' + ', '.join(cands) + ')'}")
-    L.append("markdown rendering (rich): " + ("yes" if RICH else "NO -> pacman -S python-rich (plain text until then)"))
     L.append("tools: " + ", ".join(f"{t}={'yes' if shutil.which(t) else 'no'}" for t in ("rg", "ctags")))
     L.append(f"ollama: {OLLAMA_URL}  model: {MODEL}  num_ctx: {NUM_CTX}")
     return "\n".join(L)

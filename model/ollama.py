@@ -1,0 +1,152 @@
+import json
+import re
+import os
+import sys
+import time
+import urllib.request
+from dataclasses import dataclass
+from typing import Any, Literal
+
+
+from tools.registry import call_tool, FUNCS                                                        
+from agent.session import load_session, trim, save_session, _sess_path, Out, md, Tail
+from model.config import NUM_CTX, SYSTEM, OLLAMA_URL, MAX_WIDTH, MAX_STEPS
+
+from rich.console import Console
+from rich.live import Live
+from rich.markdown import Markdown
+from rich.segment import Segment
+from rich.text import Text
+from rich.constrain import Constrain
+
+
+# 1. Match the outer <function=NAME> ... </tool_call> block
+CALL_PATTERN = re.compile(
+    r"<function=(?P<name>[^>]+)>\s*(?P<body>.*?)\s*</tool_call>",
+    re.DOTALL,
+)
+
+# 2. Match each <parameter=KEY> VALUE up to the next <parameter= or end of body
+PARAM_PATTERN = re.compile(
+    r"<parameter=(?P<key>[^>]+)>\s*(?P<value>.*?)(?=\s*<parameter=|\s*$)",
+    re.DOTALL,
+)
+
+# ----------------------------------------------------------------------------- Ollama + agent loop
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    arguments: dict[str, Any]
+    source: Literal["native", "xml", "json"]
+
+
+class Chat:
+    def __init__(self, model: str, tools, session: str | None):
+        self.model, self.tools, self.session = model, tools, session
+        self.history = load_session(session) if session else []
+
+    def turn(self, prompt: str, out: Out, block: str = "", stub: str = "") -> str:
+        messages = [{"role": "system", "content": SYSTEM.format(cwd=os.getcwd())}, *self.history,
+                    {"role": "user", "content": prompt + block}]
+        answer = run_agent(messages, self.tools, self.model, out)
+        self.history = trim(self.history + [{"role": "user", "content": prompt + stub},
+                                            {"role": "assistant", "content": answer}])
+        if self.session:
+            save_session(self.session, self.history)
+        return answer
+
+    def clear(self):
+        self.history = []
+        if self.session:
+            _sess_path(self.session).unlink(missing_ok=True)
+
+
+def invoke(messages, tools, model, on_token=None):
+    payload = {"model": model, "messages": messages, "stream": True, "keep_alive": "10m",
+               "options": {"temperature": 0.1, "num_ctx": NUM_CTX}}
+    if tools:
+        payload["tools"] = tools
+    req = urllib.request.Request(OLLAMA_URL, data=json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json"})
+    content, calls = [], []
+    with urllib.request.urlopen(req) as r:
+        for raw in r:
+            if not raw.strip():
+                continue
+            ch = json.loads(raw)
+            if ch.get("error"):
+                raise RuntimeError(ch["error"])
+            m = ch.get("message", {})
+            if m.get("content"):
+                content.append(m["content"])
+                if on_token:
+                    on_token(m["content"])
+            calls += m.get("tool_calls") or []
+
+    content = "".join(content)
+    if tools and not calls:
+        calls = fallback_calls(content)
+        if calls:
+            content = ""
+
+    return content, calls
+
+
+def fallback_calls(content: str) -> list:
+    """Small models sometimes emit tool calls as JSON text instead of structured calls."""
+    found = re.findall(r"<tool_(?:request|call)>\s*(\{.*?\})\s*</tool_(?:request|call)>", content, re.S)
+    if not found and '"arguments"' in content:
+        found = re.findall(r'(\{\s*"name"\s*:.*?"arguments"\s*:\s*\{.*?\}\s*\})', content, re.S)
+    calls = []
+    for raw in found:
+        try:
+            d = json.loads(raw)
+            if d.get("name") in FUNCS:
+                calls.append({"function": {"name": d["name"], "arguments": d.get("arguments", {})}})
+        except json.JSONDecodeError:
+            pass
+    if not calls:
+        for call_match in CALL_PATTERN.finditer(content):
+            func_name = call_match.group("name").strip()
+            body = call_match.group("body")
+            params = {
+                    p.group("key").strip(): p.group("value").strip()
+                    for p in PARAM_PATTERN.finditer(body)
+                    }
+            calls.append({"name": func_name, "args": params})
+    return calls
+
+
+def run_agent(messages: list, tools, model: str, out: Out) -> str:
+    seen: set = set()
+    for step in range(MAX_STEPS):
+        last = step == MAX_STEPS - 1
+        use_tools = tools if (tools and not last) else None
+        if last and tools:
+            messages.append({"role": "user", "content": "Tool budget used up. Answer now with what you have."})
+        out.begin()
+        content, calls = invoke(messages, use_tools, model, out.token if out.mode != "quiet" else None)
+        if not calls:
+            return content.strip()
+        messages.append({"role": "assistant", "content": content, "tool_calls": calls})
+        for c in calls:
+            fn = c["function"]
+            name, a = fn["name"], fn.get("arguments") or {}
+            if isinstance(a, str):
+                try:
+                    a = json.loads(a)
+                except json.JSONDecodeError:
+                    a = {}
+            key = (name, json.dumps(a, sort_keys=True))
+            if key in seen:
+                res = "ERROR: duplicate call. Use the data you already have or try a different query."
+            else:
+                seen.add(key)
+                out.note(f"{name} {json.dumps(a, ensure_ascii=False)[:110]}")
+                res = call_tool(name, a)
+            messages.append({"role": "tool", "tool_name": name, "content": res})
+    return ""
+
