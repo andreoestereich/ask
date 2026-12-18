@@ -3,8 +3,15 @@ import re
 import os
 import sys
 import time
+
+
+import random
+import string
+
+
 import urllib.request
 from dataclasses import dataclass
+from collections import OrderedDict
 from typing import Any, Literal, Callable, List, Tuple
 
 from tools.registry import call_tool, FUNCS                                                        
@@ -35,14 +42,45 @@ PARAM_PATTERN = re.compile(
     re.DOTALL,
 )
 
+ALPHABET = string.ascii_lowercase + string.digits
+
+
+
 # ----------------------------------------------------------------------------- Ollama + agent loop
 
 @dataclass(frozen=True)
 class ToolCall:
     id: str
     name: str
-    arguments: dict[str, Any]
-    source: Literal["native", "xml", "json"]
+    args: dict[str, Any]
+    # source: Literal["native", "xml", "json"]
+
+    @property
+    def cache_key(self) -> str:
+        """Canonical key ignoring random ID and source for ToolCallCache."""
+        return f"{self.name}:{json.dumps(self.args, sort_keys=True, separators=(',', ':'))}"
+
+    def to_ollama_dict(self) -> dict[str, Any]:
+        """Serialize back into assistant message tool_calls format."""
+        return {
+            "id": self.id,
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "arguments": self.args,
+            },
+        }
+
+    def to_openai_dict(self) -> dict[str, Any]:
+        """Serialize back into assistant message tool_calls format."""
+        return {
+            "id": self.id,
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "arguments": json.dumps(self.args),
+            },
+        }
 
 
 class Chat:
@@ -66,6 +104,28 @@ class Chat:
             _sess_path(self.session).unlink(missing_ok=True)
 
 
+def gen_call_id(length: int = 8) -> str:
+    return "call_" + "".join(random.choices(ALPHABET, k=length))
+
+def normalize_native_calls(raw_calls: List[dict]) -> List[ToolCall]:
+    norm_calls = list()
+    for raw in raw_calls:
+        if not isinstance(raw, dict):
+            continue
+
+        function = raw.get("function")
+        if not isinstance(function, dict):
+            continue
+
+        norm_calls.append(
+                ToolCall(
+                    id=gen_call_id(),
+                    name=function["name"],
+                    args=function["arguments"],
+                    )
+                )
+    return norm_calls
+
 def invoke(messages, tools, model, on_token=None) -> Tuple[str, list]:
     payload = {"model": model, "messages": messages, "stream": True, "keep_alive": KEEP_ALIVE,
                "options": {"temperature": 0.1, "num_ctx": NUM_CTX}}
@@ -73,7 +133,7 @@ def invoke(messages, tools, model, on_token=None) -> Tuple[str, list]:
         payload["tools"] = tools
     req = urllib.request.Request(OLLAMA_URL, data=json.dumps(payload).encode(),
                                  headers={"Content-Type": "application/json"})
-    content, calls = [], []
+    content, raw_calls = [], []
     with urllib.request.urlopen(req) as r:
         for raw in r:
             if not raw.strip():
@@ -86,16 +146,15 @@ def invoke(messages, tools, model, on_token=None) -> Tuple[str, list]:
                 content.append(m["content"])
                 if on_token:
                     on_token(m["content"])
-            calls += m.get("tool_calls") or []
+            raw_calls += m.get("tool_calls") or []
 
     content = "".join(content)
-    if tools and not calls:
-        calls = fallback_calls(content)
-        if calls:
+    if tools and not raw_calls:
+        raw_calls = fallback_calls(content)
+        if raw_calls:
             content = ""
 
-    return content, calls
-
+    return content, normalize_native_calls(raw_calls)
 
 def fallback_calls(content: str) -> list:
     """Small models sometimes emit tool calls as JSON text instead of structured calls."""
@@ -107,7 +166,7 @@ def fallback_calls(content: str) -> list:
         try:
             d = json.loads(raw)
             if d.get("name") in FUNCS:
-                calls.append({"function": {"name": d["name"], "arguments": d.get("arguments", {})}})
+                calls.append({"id": gen_call_id(), "function": {"name": d["name"], "arguments": d.get("arguments", {})}})
         except json.JSONDecodeError:
             pass
     if not calls:
@@ -118,12 +177,11 @@ def fallback_calls(content: str) -> list:
                     p.group("key").strip(): p.group("value").strip()
                     for p in PARAM_PATTERN.finditer(body)
                     }
-            calls.append({"function": {"name": func_name, "arguments": params}})
+            calls.append({"id": gen_call_id(), "function": {"name": func_name, "arguments": params}})
     return calls
 
-
 def run_agent(messages: list, tools, model: str, out: Out) -> str:
-    seen: set = set()
+    tool_called = set()
     for step in range(MAX_STEPS):
         last = step == MAX_STEPS - 1
         use_tools = tools if (tools and not last) else None
@@ -133,22 +191,17 @@ def run_agent(messages: list, tools, model: str, out: Out) -> str:
         content, calls = invoke(messages, use_tools, model, out.token if out.mode != "quiet" else None)
         if not calls:
             return content.strip()
-        messages.append({"role": "assistant", "content": content, "tool_calls": calls})
+        messages.append({"role": "assistant", "content": content, "tool_calls": [
+                c.to_ollama_dict() for c in calls
+            ]})
         for c in calls:
-            fn = c["function"]
-            name, a = fn["name"], fn.get("arguments") or {}
-            if isinstance(a, str):
-                try:
-                    a = json.loads(a)
-                except json.JSONDecodeError:
-                    a = {}
-            key = (name, json.dumps(a, sort_keys=True))
-            if key in seen:
+            key = c.cache_key
+            if key in tool_called:
                 res = "ERROR: duplicate call. Use the data you already have or try a different query."
             else:
-                seen.add(key)
-                out.note(f"{name} {json.dumps(a, ensure_ascii=False)[:110]}")
-                res = call_tool(name, a)
-            messages.append({"role": "tool", "tool_name": name, "content": res})
+                tool_called.add(key)
+                out.note(f"{c.name} {json.dumps(c.args, ensure_ascii=False)[:110]}")
+                res = call_tool(c.name, c.args)
+            messages.append({"role": "tool", "tool_name": c.name, "content": res})
     return ""
 
