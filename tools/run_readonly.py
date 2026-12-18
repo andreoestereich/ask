@@ -5,10 +5,35 @@ import subprocess
 
 from tools.safety import denied
 
+GIT_READONLY = {
+    "status",
+    "diff",
+    "log",
+    "show",
+    "branch",
+    "rev-parse",
+    "ls-files",
+    "grep",
+    "blame",
+}
+
 def _spec(flags="", vflags="", sub=None, deny=""):
     return dict(flags=set(flags.split()) | set(vflags.split()), vflags=set(vflags.split()),
                 sub=set(sub.split()) if sub else None, deny=set(deny.split()))
 
+import logging
+
+# Configure once at startup
+logging.basicConfig(
+    filename="app.log",
+    filemode="a",          # "a" to append (default), "w" to overwrite on each run
+    encoding="utf-8",
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    datefmt="%H:%M:%S",
+)
+
+logger = logging.getLogger(__name__)
 
 RO = {
     "date": _spec(),
@@ -32,6 +57,7 @@ RO = {
     "uname": _spec("-a -r -m -s -n -v -o -p -i"),
     "uptime": _spec("-p -s"),
     "lscpu": _spec("-e -J"),
+    "git": _spec(sub=" ".join(GIT_READONLY)),
     "lsmod": _spec(),
     "radeontop": _spec(vflags="-d -l"),
     "lspci": _spec("-k -nn -v -vv -t -D", "-s -d"),
@@ -52,11 +78,36 @@ RO = {
     "pacman": None,  # special-cased below
 }
 
-
 def validate(cmd: str, args: list[str]) -> str | None:
     """Return an error string if args are not provably read-only, else None."""
     help_requested = "--help" in args
     args = [a for a in args if a != "--help"]
+
+    if cmd == "git":
+        if not args[0] in GIT_READONLY:
+            return "git can only be used with" + " ".join(GIT_READONLY)
+        arg_str = " ".join(args)
+        logger.info("git called for "+arg_str)
+        return None
+        if re.match(r"^status*", arg_str):
+            return None
+        if re.match(r"^diff*", arg_str):
+            return None
+        if re.match(r"^log*", arg_str):
+            return None
+        if re.match(r"show*", arg_str):
+            return None
+        if re.fullmatch(r"branch(?:\s+(?:--list|--all|--show-current))*", arg_str):
+            return None
+        if re.fullmatch(r"ls-files(?:\s+(?:--cached|--others|--exclude-standard))*", arg_str):
+            return None
+        if re.fullmatch(r"grep(?:\s+-(?:n|i|e|F))*", arg_str):
+            return None
+        if re.fullmatch(r"blame(?:\s+-(?:L|w))*", arg_str):
+            return None
+
+        return f"forbiden flags for git {args[0]}"
+
     if cmd == "pacman":
         if not args:
             return None if help_requested else (
@@ -104,7 +155,6 @@ def validate(cmd: str, args: list[str]) -> str | None:
         return "argument is on the deny list"
     return None
 
-
 def run_readonly(command: str, grep: str | None = None, tail: int = 150) -> str:
     """Run ONE whitelisted read-only command (no pipes/shell). Filter output with `grep`, keep last `tail` lines."""
     if re.search(r"[|;&<>`\n]|\$\(", command):
@@ -130,7 +180,7 @@ def run_readonly(command: str, grep: str | None = None, tail: int = 150) -> str:
             args += ["-n", "300"]
     if cmd == "journalctl" and not any(a in ("-n", "--lines") or a.startswith("--lines=") for a in args):
         args += ["-n", "300"]
-    env = {**os.environ, "PAGER": "cat", "SYSTEMD_PAGER": "cat"}
+    env = {**os.environ, "PAGER": "cat", "SYSTEMD_PAGER": "cat", "GIT_PAGER": "cat", "GIT_OPTIONAL_LOCKS": "0"}
     if cmd == "radeontop":
         if "--" in args:
             return "radeontop: '--' is not allowed"
