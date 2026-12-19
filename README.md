@@ -16,11 +16,16 @@ debugging using Ollama.
 
  1 Install required dependencies:                                                                   
                                                                                                     
-    sudo pacman -S python python-pip                                                                
-    pip install tree-sitter                                                                         
-                                                                                                    
- 2 Install Ollama (https://ollama.com/download)                                                     
- 3 Pull a model:                                                                                    
+```
+ sudo pacman -S python ollama tree-sitter-python python-rich             
+```
+
+This installs:                                                                                      
+
+ • `python` - Base Python interpreter                                                                 
+ • `ollama` - Language model server (already installed)                                               
+ • `tree-sitter-python` - Python grammar for tree-sitter parsing                                      
+ • `python-rich` - Rich text formatting library for TUI
                                                                                                     
 ```
     ollama pull qwen3-coder:30b                                                                     
