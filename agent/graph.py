@@ -37,7 +37,7 @@ def node_model(state: AgentState, runtime: Runtime[AgentContext]) -> AgentState:
     runtime.context.out.begin()
     stream = runtime.context.out.token if runtime.context.out.mode != "quiet" else None
 
-    if last and runtime.context.tools:
+    if last and use_tools:
         budget_message = {"role": "user", "content": "Tool budget used up. Answer now with what you have."}
         message, calls = ollama_invoke(state["messages"]+[budget_message], 
                                        runtime.context.model, 
@@ -63,7 +63,7 @@ def node_model(state: AgentState, runtime: Runtime[AgentContext]) -> AgentState:
             }
 
 def node_tool_call(state: AgentState, runtime: Runtime[AgentContext]) -> AgentState:
-    messages = list()
+    messages = []
     tool_called = state["tool_called"].copy()
 
     for c in state["calls"]:
@@ -80,7 +80,7 @@ def node_tool_call(state: AgentState, runtime: Runtime[AgentContext]) -> AgentSt
     return {
             "messages": state["messages"] + messages,
             "tool_called": tool_called,
-            "calls": list(),
+            "calls": [],
             "step": state["step"],
             }
 
@@ -94,7 +94,7 @@ def run_agent(messages: list, tools, model: str, out: Out) -> str:
                 "messages": messages.copy(),
                 "tool_called": set(),
                 "step": 0,
-                "calls": list(),
+                "calls": [],
             }
 
     context = AgentContext(model=model, tools=tools, out=out)

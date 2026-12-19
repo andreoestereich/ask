@@ -1,20 +1,18 @@
 import atexit
 import glob
-import shutil
 import os
+import shutil
 import urllib.error
 
-from tools.registry import TOOLS
-from agent.session import Out
-from tools.lsp import LSP_EXT, LSP_SERVERS, TS_LANG, lsp_argv, ts_dirs, ts_language
 from agent.graph import Chat
+from agent.session import Out
 from model.config import (
     MODEL,
     NUM_CTX,
     OLLAMA_URL,
-    SESS_DIR,
     STATE,
 )
+from tools.lsp import LSP_EXT, LSP_SERVERS, TS_LANG, lsp_argv, ts_dirs, ts_language
 
 REPL_HELP = """/clear            forget this conversation (and the saved session, if any)
 /model [name]     show or switch model

@@ -20,18 +20,16 @@ import signal
 import sys
 import urllib.error
 
-from agent.session import _sess_path, ingest_stdin, Out
 from agent.graph import Chat
-from tools.registry import TOOLS
-
+from agent.session import Out, _sess_path, ingest_stdin
 from cli import doctor, repl
 from model.config import (
     MODEL,
-    NUM_CTX,
     OLLAMA_URL,
     SESS_DIR,
-    STATE,
 )
+from tools.registry import TOOLS
+
 
 def main():
     ap = argparse.ArgumentParser(prog="ask", description="Local LLM helper: REPL, sessions, code navigation, read-only system tools.")
@@ -77,7 +75,6 @@ def main():
             fd = os.open("/dev/tty", os.O_RDONLY)
             os.dup2(fd, 0)
             os.close(fd)
-            sys.stdin = open(0, "r", closefd=False)
         repl(chat_, (prompt, block, stub) if (prompt or block) else None)
         return
 

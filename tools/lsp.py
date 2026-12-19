@@ -136,8 +136,14 @@ def _py_symbols(p: Path, src: str) -> list[dict]:
                 if not is_cls:
                     sig = f"({ast.unparse(n.args)})" + (f" -> {ast.unparse(n.returns)}" if n.returns else "")
                 start = min([d.lineno for d in n.decorator_list] + [n.lineno])
-                out.append(dict(name=prefix + n.name, kind="class" if is_cls else "def", start=start, end=n.end_lineno,
-                                sig=sig[:100], doc=(ast.get_docstring(n) or "").split("\n")[0][:80], depth=depth))
+                out.append({"name": prefix + n.name,
+                            "kind": "class" if is_cls else "def",
+                            "start": start, 
+                            "end": n.end_lineno,
+                            "sig": sig[:100],
+                            "doc": (ast.get_docstring(n) or "").split("\n")[0][:80],
+                            "depth": depth
+                            })
                 if is_cls:
                     visit(n, prefix + n.name + ".", depth + 1)
 
@@ -168,8 +174,13 @@ def _ts_symbols(p: Path, src: str) -> list[dict]:
                     q = prefix + nm
                     (sr, _), (er, ec) = c.start_point, c.end_point
                     kind = re.sub(r"_(definition|declaration|item|specifier|spec)$", "", c.type)
-                    out.append(dict(name=q, kind=kind, start=sr + 1, end=er + (1 if ec > 0 else 0),
-                                    sig=lines[sr].strip()[:100], doc="", depth=depth))
+                    out.append({"name": q,
+                                "kind": kind,
+                                "start": sr + 1,
+                                "end": er + (1 if ec > 0 else 0),
+                                "sig": lines[sr].strip()[:100],
+                                "doc": "", 
+                                "depth": depth})
                     walk(c, q + ".", depth + 1)
                     continue
             walk(c, prefix, depth)
@@ -350,9 +361,13 @@ def _flatten_lsp_symbols(items: list, prefix="", depth=0) -> list[dict]:
             r, nm, kids = it["location"]["range"], (it.get("containerName", "") + "." if it.get("containerName") else "") + it["name"], None
         if it.get("kind") in SYMKIND:
             q = prefix + nm
-            out.append(dict(name=q, kind=SYMKIND[it["kind"]], start=r["start"]["line"] + 1,
-                            end=r["end"]["line"] + (1 if r["end"]["character"] > 0 else 0),
-                            sig=(it.get("detail") or "")[:100], doc="", depth=depth))
+            out.append({"name": q,
+                        "kind": SYMKIND[it["kind"]],
+                        "start": r["start"]["line"] + 1,
+                        "end": r["end"]["line"] + (1 if r["end"]["character"] > 0 else 0),
+                        "sig": (it.get("detail") or "")[:100],
+                        "doc": "",
+                        "depth": depth})
             if kids:
                 out += _flatten_lsp_symbols(kids, q + ".", depth + 1)
         elif kids:
@@ -370,7 +385,7 @@ def _ctags_symbols(p: Path, src: str) -> list[dict]:
     if not shutil.which("ctags"):
         return []
     r = subprocess.run(["ctags", "--output-format=json", "--fields=+neKS", "-o", "-", str(p)],
-                       capture_output=True, text=True, timeout=15, errors="replace")
+                       check= False, capture_output=True, text=True, timeout=15, errors="replace")
     syms = []
     for line in r.stdout.splitlines():
         try:
@@ -380,8 +395,13 @@ def _ctags_symbols(p: Path, src: str) -> list[dict]:
         if t.get("_type") != "tag" or t.get("kind") in SKIP_KINDS:
             continue
         name = (t["scope"] + "." if t.get("scope") else "") + t["name"]
-        syms.append(dict(name=name, kind=t.get("kind", "?"), start=t["line"], end=t.get("end", t["line"]),
-                         sig=(t.get("signature") or "")[:100], doc="", depth=name.count(".")))
+        syms.append({"name": name,
+                     "kind": t.get("kind", "?"),
+                     "start": t["line"],
+                     "end": t.get("end", t["line"]),
+                     "sig": (t.get("signature") or "")[:100],
+                     "doc": "",
+                     "depth": name.count(".")})
     return sorted(syms, key=lambda s: s["start"])
 
 
@@ -391,9 +411,14 @@ def _regex_symbols(p: Path, src: str) -> list[dict]:
     for i, line in enumerate(lines, 1):
         m = RX_SYM.match(line)
         if m:
-            syms.append(dict(name=m.group(2) or m.group(3), kind=m.group(1) or "func", start=i, end=i, sig="",
-                             doc="", depth=1 if line[:1].isspace() else 0))
-    for a, b in zip(syms, syms[1:] + [dict(start=len(lines) + 1)]):
+            syms.append({"name": m.group(2) or m.group(3),
+                         "kind": m.group(1) or "func",
+                         "start": i,
+                         "end": i,
+                         "sig": "",
+                         "doc": "",
+                         "depth": 1 if line[:1].isspace() else 0})
+    for a, b in zip(syms, syms[1:] + [{"start": len(lines) + 1}]):
         a["end"] = b["start"] - 1
     return syms
 

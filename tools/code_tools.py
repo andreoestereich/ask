@@ -205,7 +205,7 @@ def grep_code(pattern: str, path: str = ".", glob: str | None = None, ignore_cas
         if whole_word: cmd.append("-w")
         if glob: cmd.append(f"--include={glob}")
         cmd += ["-e", pattern, "--", str(p)]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=20, errors="replace")
+    r = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=20, errors="replace")
     lines = [l[:240] for l in r.stdout.splitlines() if not denied(l.split(":", 1)[0])]
     if not lines:
         return "No matches." if r.returncode in (0, 1) else f"grep error: {r.stderr.strip()[:300]}"

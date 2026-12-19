@@ -18,8 +18,10 @@ GIT_READONLY = {
 }
 
 def _spec(flags="", vflags="", sub=None, deny=""):
-    return dict(flags=set(flags.split()) | set(vflags.split()), vflags=set(vflags.split()),
-                sub=set(sub.split()) if sub else None, deny=set(deny.split()))
+    return {"flags": set(flags.split()) | set(vflags.split()),
+            "vflags": set(vflags.split()),
+            "sub": set(sub.split()) if sub else None,
+            "deny": set(deny.split())}
 
 import logging
 

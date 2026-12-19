@@ -40,7 +40,7 @@ def gen_call_id(length: int = 8) -> str:
     return "call_" + "".join(random.choices(ALPHABET, k=length))
 
 def normalize_native_calls(raw_calls: list[dict]) -> list[ToolCall]:
-    norm_calls = list()
+    norm_calls = []
     for raw in raw_calls:
         if not isinstance(raw, dict):
             continue
@@ -71,7 +71,7 @@ def ollama_invoke(
         payload["tools"] = tools
     req = urllib.request.Request(OLLAMA_URL, data=json.dumps(payload).encode(),
                                  headers={"Content-Type": "application/json"})
-    cot, raw_calls = list(), list()
+    cot, raw_calls = [], []
     with urllib.request.urlopen(req) as r:
         for raw in r:
             if not raw.strip():
