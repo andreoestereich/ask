@@ -6,20 +6,8 @@ import string
 import urllib.request
 from collections.abc import Callable
 
-from model.config import KEEP_ALIVE, NUM_CTX, OLLAMA_URL
+from model.config import KEEP_ALIVE, NUM_CTX, OLLAMA_URL, logger
 from tools.registry import FUNCS, ToolCall
-
-# Configure once at startup
-logging.basicConfig(
-    filename="app.log",
-    filemode="a",  # "a" to append (default), "w" to overwrite on each run
-    encoding="utf-8",
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    datefmt="%H:%M:%S",
-)
-
-logger = logging.getLogger(__name__)
 
 
 # 1. Match the outer <function=NAME> ... </tool_call> block

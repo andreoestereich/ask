@@ -28,6 +28,7 @@ from model.config import (
     OLLAMA_URL,
     SESS_DIR,
 )
+from model.config import logger
 from tools.registry import TOOLS
 
 
