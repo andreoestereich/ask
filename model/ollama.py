@@ -206,13 +206,14 @@ def node_model(state: AgentState, runtime: Runtime[AgentContext]) -> AgentState:
     last = state["step"] == MAX_STEPS - 1
     use_tools = runtime.context.tools if (runtime.context.tools and not last) else None
     runtime.context.out.begin()
+    stream = runtime.context.out.token if runtime.context.out.mode != "quiet" else None
 
     if last and runtime.context.tools:
         budget_message = {"role": "user", "content": "Tool budget used up. Answer now with what you have."}
         message, calls = ollama_invoke(state["messages"]+[budget_message], 
                                        runtime.context.model, 
                                        tools=None,
-                                       on_token=runtime.context.out.token)
+                                       on_token=stream)
         return {
                 "messages": state["messages"] + [budget_message, message] ,
                 "tool_called": state["tool_called"],
@@ -223,7 +224,7 @@ def node_model(state: AgentState, runtime: Runtime[AgentContext]) -> AgentState:
     message, calls = ollama_invoke(state["messages"], 
                                    runtime.context.model, 
                                    runtime.context.tools,
-                                   on_token=runtime.context.out.token)
+                                   on_token=stream)
 
     return {
             "messages": state["messages"] + [message] ,
