@@ -17,6 +17,7 @@ from typing import Any, Literal, Callable, List, Tuple
 from tools.registry import call_tool, FUNCS                                                        
 from agent.session import load_session, trim, save_session, _sess_path, Out, md, Tail
 from model.config import NUM_CTX, SYSTEM, OLLAMA_URL, MAX_WIDTH, MAX_STEPS, KEEP_ALIVE
+from agent.state import AgentState
 
 import logging
 
@@ -126,14 +127,16 @@ def normalize_native_calls(raw_calls: List[dict]) -> List[ToolCall]:
                 )
     return norm_calls
 
-def invoke(messages, tools, model, on_token=None) -> Tuple[str, list]:
-    payload = {"model": model, "messages": messages, "stream": True, "keep_alive": KEEP_ALIVE,
+def invoke(state: AgentState, tools, model, on_token=None) -> AgentState:
+    payload = {"model": model, 
+               "messages": state["messages"], 
+               "stream": True, "keep_alive": KEEP_ALIVE,
                "options": {"temperature": 0.1, "num_ctx": NUM_CTX}}
     if tools:
         payload["tools"] = tools
     req = urllib.request.Request(OLLAMA_URL, data=json.dumps(payload).encode(),
                                  headers={"Content-Type": "application/json"})
-    content, raw_calls = [], []
+    cot, raw_calls = list(), list()
     with urllib.request.urlopen(req) as r:
         for raw in r:
             if not raw.strip():
@@ -143,18 +146,32 @@ def invoke(messages, tools, model, on_token=None) -> Tuple[str, list]:
                 raise RuntimeError(ch["error"])
             m = ch.get("message", {})
             if m.get("content"):
-                content.append(m["content"])
+                cot.append(m["content"])
                 if on_token:
                     on_token(m["content"])
             raw_calls += m.get("tool_calls") or []
 
-    content = "".join(content)
+    content = "".join(cot)
     if tools and not raw_calls:
         raw_calls = fallback_calls(content)
         if raw_calls:
             content = ""
-
-    return content, normalize_native_calls(raw_calls)
+    calls = normalize_native_calls(raw_calls)
+    if calls:
+        message = {"role": "assistant",
+                   "content": state["messages"][-1]["content"],
+                   "tool_calls": [
+                        c.to_ollama_dict() for c in state["calls"]
+                        ]
+                   }
+    else:
+        message = {"role": "assistant", "content": content.strip()}
+    return {
+            "messages": state["messages"] + [message] ,
+            "tool_called": state["tool_called"],
+            "step": state["step"],
+            "calls": calls,
+            }
 
 def fallback_calls(content: str) -> list:
     """Small models sometimes emit tool calls as JSON text instead of structured calls."""
@@ -180,28 +197,51 @@ def fallback_calls(content: str) -> list:
             calls.append({"id": gen_call_id(), "function": {"name": func_name, "arguments": params}})
     return calls
 
+def node_tool_call(state: AgentState, out: Out) -> AgentState:
+    messages = list()
+    tool_called = state["tool_called"].copy()
+
+    for c in state["calls"]:
+        key = c.cache_key
+        if key in state["tool_called"]:
+            res = "ERROR: duplicate call. Use the data you already have or try a different query."
+        else:
+            tool_called.add(key)
+            out.note(f"{c.name} {json.dumps(c.args, ensure_ascii=False)[:110]}")
+            res = call_tool(c.name, c.args)
+
+        messages.append({"role": "tool", "tool_name": c.name, "content": res})
+
+    return {
+            "messages": state["messages"] + messages,
+            "tool_called": tool_called,
+            "calls": list(),
+            "step": state["step"],
+            }
+
 def run_agent(messages: list, tools, model: str, out: Out) -> str:
-    tool_called = set()
-    for step in range(MAX_STEPS):
-        last = step == MAX_STEPS - 1
+    state: AgentState = {
+                "messages": messages.copy(),
+                "tool_called": set(),
+                "step": 0,
+                "calls": list(),
+            }
+
+    for _ in range(MAX_STEPS):
+        state["step"] += 1
+        last = state["step"] == MAX_STEPS - 1
         use_tools = tools if (tools and not last) else None
         if last and tools:
-            messages.append({"role": "user", "content": "Tool budget used up. Answer now with what you have."})
+            message = {"role": "user", "content": "Tool budget used up. Answer now with what you have."}
+            messages.append(message)
+            state["messages"].append(message)
         out.begin()
-        content, calls = invoke(messages, use_tools, model, out.token if out.mode != "quiet" else None)
-        if not calls:
-            return content.strip()
-        messages.append({"role": "assistant", "content": content, "tool_calls": [
-                c.to_ollama_dict() for c in calls
-            ]})
-        for c in calls:
-            key = c.cache_key
-            if key in tool_called:
-                res = "ERROR: duplicate call. Use the data you already have or try a different query."
-            else:
-                tool_called.add(key)
-                out.note(f"{c.name} {json.dumps(c.args, ensure_ascii=False)[:110]}")
-                res = call_tool(c.name, c.args)
-            messages.append({"role": "tool", "tool_name": c.name, "content": res})
+        state = invoke(state, use_tools, model, out.token if out.mode != "quiet" else None)
+        if not state["calls"]:
+            return state["messages"][-1]["content"]
+
+        messages.append(state["messages"][-1])
+
+        state = node_tool_call(state, out)
     return ""
 

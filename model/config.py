@@ -11,7 +11,7 @@ SESS_DIR = STATE / "sessions"
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434/api/chat")
 MODEL = os.environ.get("ASK_MODEL", "qwen3-coder:30b")
-KEEP_ALIVE = "10m"
+KEEP_ALIVE = "30m"
 
 
 
