@@ -14,10 +14,13 @@ from dataclasses import dataclass
 from collections import OrderedDict
 from typing import Any, Literal, Callable, List, Tuple
 
+from langgraph.graph import StateGraph, START, END
+from langgraph.runtime import Runtime
+
 from tools.registry import call_tool, FUNCS                                                        
 from agent.session import load_session, trim, save_session, _sess_path, Out, md, Tail
 from model.config import NUM_CTX, SYSTEM, OLLAMA_URL, MAX_WIDTH, MAX_STEPS, KEEP_ALIVE
-from agent.state import AgentState
+from agent.state import AgentState, AgentContext
 
 import logging
 
@@ -127,9 +130,13 @@ def normalize_native_calls(raw_calls: List[dict]) -> List[ToolCall]:
                 )
     return norm_calls
 
-def invoke(state: AgentState, tools, model, on_token=None) -> AgentState:
+def ollama_invoke(
+        messages: List,
+        model: str, 
+        tools: List|None, 
+        on_token: Callable[[str], None] | None = None) -> Tuple:
     payload = {"model": model, 
-               "messages": state["messages"], 
+               "messages": messages, 
                "stream": True, "keep_alive": KEEP_ALIVE,
                "options": {"temperature": 0.1, "num_ctx": NUM_CTX}}
     if tools:
@@ -151,6 +158,9 @@ def invoke(state: AgentState, tools, model, on_token=None) -> AgentState:
                     on_token(m["content"])
             raw_calls += m.get("tool_calls") or []
 
+    if on_token:
+        on_token(m["content"])
+
     content = "".join(cot)
     if tools and not raw_calls:
         raw_calls = fallback_calls(content)
@@ -159,19 +169,14 @@ def invoke(state: AgentState, tools, model, on_token=None) -> AgentState:
     calls = normalize_native_calls(raw_calls)
     if calls:
         message = {"role": "assistant",
-                   "content": state["messages"][-1]["content"],
+                   "content": content,
                    "tool_calls": [
                         c.to_ollama_dict() for c in calls
                         ]
                    }
     else:
         message = {"role": "assistant", "content": content.strip()}
-    return {
-            "messages": state["messages"] + [message] ,
-            "tool_called": state["tool_called"],
-            "step": state["step"],
-            "calls": calls,
-            }
+    return message, calls
 
 def fallback_calls(content: str) -> list:
     """Small models sometimes emit tool calls as JSON text instead of structured calls."""
@@ -197,7 +202,38 @@ def fallback_calls(content: str) -> list:
             calls.append({"id": gen_call_id(), "function": {"name": func_name, "arguments": params}})
     return calls
 
-def node_tool_call(state: AgentState, out: Out) -> AgentState:
+def node_model(state: AgentState, runtime: Runtime[AgentContext]) -> AgentState:
+    last = state["step"] == MAX_STEPS - 1
+    use_tools = runtime.context.tools if (runtime.context.tools and not last) else None
+    runtime.context.out.begin()
+
+    if last and runtime.context.tools:
+        budget_message = {"role": "user", "content": "Tool budget used up. Answer now with what you have."}
+        message, calls = ollama_invoke(state["messages"]+[budget_message], 
+                                       runtime.context.model, 
+                                       tools=None,
+                                       on_token=runtime.context.out.token)
+        return {
+                "messages": state["messages"] + [budget_message, message] ,
+                "tool_called": state["tool_called"],
+                "step": state["step"]+1,
+                "calls": [],
+                }
+
+    message, calls = ollama_invoke(state["messages"], 
+                                   runtime.context.model, 
+                                   runtime.context.tools,
+                                   on_token=runtime.context.out.token)
+
+    return {
+            "messages": state["messages"] + [message] ,
+            "tool_called": state["tool_called"],
+            "step": state["step"]+1,
+            "calls": calls,
+            }
+
+
+def node_tool_call(state: AgentState, runtime: Runtime[AgentContext]) -> AgentState:
     messages = list()
     tool_called = state["tool_called"].copy()
 
@@ -207,7 +243,7 @@ def node_tool_call(state: AgentState, out: Out) -> AgentState:
             res = "ERROR: duplicate call. Use the data you already have or try a different query."
         else:
             tool_called.add(key)
-            out.note(f"{c.name} {json.dumps(c.args, ensure_ascii=False)[:110]}")
+            runtime.context.out.note(f"{c.name} {json.dumps(c.args, ensure_ascii=False)[:110]}")
             res = call_tool(c.name, c.args)
 
         messages.append({"role": "tool", "tool_name": c.name, "content": res})
@@ -219,6 +255,11 @@ def node_tool_call(state: AgentState, out: Out) -> AgentState:
             "step": state["step"],
             }
 
+def route_after_model(state: AgentState) -> str:
+    if state["calls"] and ( state["step"] < MAX_STEPS ):
+        return "tools"
+    return "end"
+
 def run_agent(messages: list, tools, model: str, out: Out) -> str:
     state: AgentState = {
                 "messages": messages.copy(),
@@ -227,21 +268,25 @@ def run_agent(messages: list, tools, model: str, out: Out) -> str:
                 "calls": list(),
             }
 
-    for _ in range(MAX_STEPS):
-        state["step"] += 1
-        last = state["step"] == MAX_STEPS - 1
-        use_tools = tools if (tools and not last) else None
-        if last and tools:
-            message = {"role": "user", "content": "Tool budget used up. Answer now with what you have."}
-            messages.append(message)
-            state["messages"].append(message)
-        out.begin()
-        state = invoke(state, use_tools, model, out.token if out.mode != "quiet" else None)
-        if not state["calls"]:
-            return state["messages"][-1]["content"]
+    context = AgentContext(model=model, tools=tools, out=out)
+    builder = StateGraph(AgentState, context_schema=AgentContext)
 
-        messages.append(state["messages"][-1])
+    builder.add_node("model", node_model)
+    builder.add_node("tool_call", node_tool_call)
+    builder.add_edge(START, "model")
+    builder.add_conditional_edges(
+            "model", 
+            route_after_model,
+            {
+                "tools": "tool_call",
+                "end": END,
+                }
+            )
+    builder.add_edge("tool_call", "model")
 
-        state = node_tool_call(state, out)
-    return ""
+    graph = builder.compile()
+    result = graph.invoke(state, context=context)
+
+    messages = state["messages"]
+    return result["messages"][-1]["content"]
 
