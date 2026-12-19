@@ -161,7 +161,7 @@ def invoke(state: AgentState, tools, model, on_token=None) -> AgentState:
         message = {"role": "assistant",
                    "content": state["messages"][-1]["content"],
                    "tool_calls": [
-                        c.to_ollama_dict() for c in state["calls"]
+                        c.to_ollama_dict() for c in calls
                         ]
                    }
     else:
@@ -203,7 +203,7 @@ def node_tool_call(state: AgentState, out: Out) -> AgentState:
 
     for c in state["calls"]:
         key = c.cache_key
-        if key in state["tool_called"]:
+        if key in tool_called:
             res = "ERROR: duplicate call. Use the data you already have or try a different query."
         else:
             tool_called.add(key)
