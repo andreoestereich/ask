@@ -1,7 +1,8 @@
-from typing import TypedDict
 from dataclasses import dataclass
+from typing import TypedDict
 
 from agent.session import Out
+
 
 class AgentState(TypedDict):
     messages: list
@@ -14,3 +15,4 @@ class AgentContext:
     model: str
     tools: list[dict] | None
     out: Out
+

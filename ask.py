@@ -12,46 +12,28 @@ Language servers are whatever you already have for nvim; override in ~/.config/a
 """
 from __future__ import annotations
 
-from model.ollama import Chat
-from tools.safety import clip
-from tools.lsp import ts_dirs, TS_LANG, ts_language, LSP_SERVERS, lsp_argv, LSP_EXT
-from tools.registry import TOOLS
-import os
-
-from model.config import (
-        OLLAMA_URL,
-        MODEL,
-        SESS_DIR,
-        HIST_BUDGET_TOK,
-        STDIN_INLINE_MAX,
-        CACHE,
-        NUM_CTX,
-        STATE,
-        )
-
-from agent.session import Out, _sess_path, ingest_stdin
-
+import argparse
 import atexit
 import glob
-import argparse
-import inspect
-import itertools
+import json
 import os
-import re
-import shlex
 import shutil
 import signal
-import subprocess
 import sys
-import threading
-import time
 import urllib.error
 import urllib.request
-from urllib.parse import unquote, urlparse
-import ast
-import json
-from pathlib import Path
 
+from agent.graph import Chat
+from agent.session import Out, _sess_path, ingest_stdin
+from model.config import (
+    MODEL,
+    NUM_CTX,
+    OLLAMA_URL,
+    SESS_DIR,
+    STATE,
+)
+from tools.lsp import LSP_EXT, LSP_SERVERS, TS_LANG, lsp_argv, ts_dirs, ts_language
+from tools.registry import TOOLS
 
 REPL_HELP = """/clear            forget this conversation (and the saved session, if any)
 /model [name]     show or switch model

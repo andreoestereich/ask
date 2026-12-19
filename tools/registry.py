@@ -1,13 +1,20 @@
+import inspect
+import json
+from dataclasses import dataclass
+from typing import Any
+
 from tools.code_tools import (
-            code_outline, read_symbol, read_variable, read_lines, grep_code,
-            project_tree, lsp
-        )
-from tools.run_readonly import RO, run_readonly
+    code_outline,
+    grep_code,
+    project_tree,
+    read_lines,
+    read_symbol,
+    read_variable,
+)
 from tools.lsp import lsp
+from tools.run_readonly import RO, run_readonly
 from tools.safety import clip
 
-import inspect
-import sys
 
 def _t(name, desc, props, req=()):
     return {"type": "function", "function": {"name": name, "description": desc,
@@ -63,6 +70,40 @@ FUNCS = {f.__name__: f for f in (code_outline, read_symbol, read_variable, read_
 ALIASES = {"file": "path", "file_path": "path", "filepath": "path", "filename": "path", "symbol_name": "symbol",
            "function": "symbol", "start_line": "start", "end_line": "end", "query": "pattern", "cmd": "command",
            "directory": "path", "dir": "path", "line_number": "line"}
+
+@dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    args: dict[str, Any]
+    # source: Literal["native", "xml", "json"]
+
+    @property
+    def cache_key(self) -> str:
+        """Canonical key ignoring random ID and source for ToolCallCache."""
+        return f"{self.name}:{json.dumps(self.args, sort_keys=True, separators=(',', ':'))}"
+
+    def to_ollama_dict(self) -> dict[str, Any]:
+        """Serialize back into assistant message tool_calls format."""
+        return {
+            "id": self.id,
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "arguments": self.args,
+            },
+        }
+
+    def to_openai_dict(self) -> dict[str, Any]:
+        """Serialize back into assistant message tool_calls format."""
+        return {
+            "id": self.id,
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "arguments": json.dumps(self.args),
+            },
+        }
 
 
 def call_tool(name: str, args: dict) -> str:

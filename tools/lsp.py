@@ -1,19 +1,22 @@
 import ast
 import atexit
-from pathlib import Path
-import json
-import os
-import subprocess
+import ctypes
+import functools
 import glob
 import itertools
-import functools
-import ctypes
-import warnings
-import threading
-import shutil
-import shlex
+import json
+import os
 import re
+import shlex
+import shutil
+import subprocess
+import threading
+import time
+import warnings
+from pathlib import Path
+from urllib.parse import unquote, urlparse
 
+from tools.safety import _rel, clip, denied, safe_path
 
 CONF = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "ask"
 SKIP_KINDS = {"variable", "local", "parameter", "externvar", "prototype", "label", "member", "field", "macro", "constant"}
@@ -71,7 +74,7 @@ def ts_dirs() -> list[str]:
     return [d for pat in pats for d in glob.glob(pat) if os.path.isdir(d)]
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def ts_language(lang: str):
     try:
         import tree_sitter as ts

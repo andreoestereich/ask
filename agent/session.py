@@ -1,18 +1,19 @@
-from pathlib import Path
-import re
 import json
+import re
 import sys
 import time
+from pathlib import Path
 
-from model.config import SESS_DIR, CACHE, MAX_WIDTH, HIST_BUDGET_TOK, STDIN_INLINE_MAX
+from rich.console import Console
+from rich.constrain import Constrain
+from rich.live import Live
+from rich.markdown import Markdown
+from rich.segment import Segment
+from rich.text import Text
+
+from model.config import CACHE, HIST_BUDGET_TOK, MAX_WIDTH, SESS_DIR, STDIN_INLINE_MAX
 from tools.safety import clip
 
-from rich.text import Text
-from rich.markdown import Markdown
-from rich.console import Console
-from rich.live import Live
-from rich.constrain import Constrain
-from rich.segment import Segment
 
 class Out:
     """stream: markdown rendered live with rich (tty) | quiet: plain text printed at the end (pipes, --raw).

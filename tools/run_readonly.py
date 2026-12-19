@@ -1,6 +1,6 @@
+import os
 import re
 import shlex
-import os
 import subprocess
 
 from tools.safety import denied
@@ -89,24 +89,6 @@ def validate(cmd: str, args: list[str]) -> str | None:
         arg_str = " ".join(args)
         logger.info("git called for "+arg_str)
         return None
-        if re.match(r"^status*", arg_str):
-            return None
-        if re.match(r"^diff*", arg_str):
-            return None
-        if re.match(r"^log*", arg_str):
-            return None
-        if re.match(r"show*", arg_str):
-            return None
-        if re.fullmatch(r"branch(?:\s+(?:--list|--all|--show-current))*", arg_str):
-            return None
-        if re.fullmatch(r"ls-files(?:\s+(?:--cached|--others|--exclude-standard))*", arg_str):
-            return None
-        if re.fullmatch(r"grep(?:\s+-(?:n|i|e|F))*", arg_str):
-            return None
-        if re.fullmatch(r"blame(?:\s+-(?:L|w))*", arg_str):
-            return None
-
-        return f"forbiden flags for git {args[0]}"
 
     if cmd == "pacman":
         if not args:
@@ -186,7 +168,8 @@ def run_readonly(command: str, grep: str | None = None, tail: int = 150) -> str:
             return "radeontop: '--' is not allowed"
         args = ["-d", "-", *args]
     try:
-        r = subprocess.run([cmd, *args], capture_output=True, text=True, timeout=20, env=env,
+        r = subprocess.run([cmd, *args], check=False, capture_output=True,
+                           text=True, timeout=20, env=env,
                            stdin=subprocess.DEVNULL, errors="replace")
     except FileNotFoundError:
         return f"{cmd}: not installed"
@@ -196,7 +179,7 @@ def run_readonly(command: str, grep: str | None = None, tail: int = 150) -> str:
     lines = out.splitlines()
     if grep:
         try:
-            rx = re.compile(grep, re.I)
+            rx = re.compile(grep, re.IGNORECASE)
         except re.error as e:
             return f"Bad grep regex: {e}"
         lines = [l for l in lines if rx.search(l)]

@@ -4,8 +4,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from tools.safety import safe_path, _rel, denied
-from tools.lsp import lsp, symbols, symbols_with_backend, _read_text, SKIP_DIRS
+from tools.lsp import SKIP_DIRS, _read_text, symbols, symbols_with_backend
+from tools.safety import _rel, denied, safe_path
 
 MAX_LINES = 150            # lines per read_lines/read_symbol call
 

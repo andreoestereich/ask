@@ -1,5 +1,5 @@
-import re
 import os
+import re
 from pathlib import Path
 
 TOOL_OUT_MAX = 6000        # chars handed back to the model per tool call
